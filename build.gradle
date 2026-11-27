@@ -1,6 +1,17 @@
+// 웹 업로드로 폴더 없이 올라간 파일들을 빌드할 때 자동으로 정리해서 사용
 plugins {
-    id 'com.android.application'
+    id 'com.android.application' version '8.5.2'
 }
+
+def gen = new File(buildDir, "flat")
+def coreFiles = ['Bot', 'Cfg', 'Geo', 'PaddleDetector', 'Planner', 'Tracker', 'Vision']
+def appFiles = ['BotService', 'MainActivity', 'TouchService']
+delete gen
+copy { from(coreFiles.collect { "${it}.java" }); into "$gen/java/com/ballbot/core" }
+copy { from(appFiles.collect { "${it}.java" }); into "$gen/java/com/ballbot" }
+copy { from 'strings.xml'; into "$gen/res/values" }
+copy { from 'accessibility.xml'; into "$gen/res/xml" }
+copy { from 'AndroidManifest.xml'; into "$gen" }
 
 android {
     namespace 'com.ballbot'
@@ -12,6 +23,14 @@ android {
         targetSdk 34
         versionCode 1
         versionName '1.0'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile "$gen/AndroidManifest.xml"
+            java.srcDirs = ["$gen/java"]
+            res.srcDirs = ["$gen/res"]
+        }
     }
 
     compileOptions {

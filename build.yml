@@ -22,7 +22,7 @@ jobs:
       - name: 빌드
         run: gradle assembleDebug --no-daemon
       - name: APK 이름 정리
-        run: cp app/build/outputs/apk/debug/app-debug.apk BallBot.apk
+        run: cp build/outputs/apk/debug/*.apk BallBot.apk
       - uses: actions/upload-artifact@v4
         with:
           name: BallBot-apk
