@@ -8,22 +8,30 @@ import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 
 /** 접근성 서비스로 손가락 터치를 흉내냄.
- *  판을 놓치지 않으려면 '누른 채로 계속 끌기'가 필요 → 짧은 구간(20ms)을 이어 붙이는 continueStroke 사용 (안드로이드 8+) */
+ *  - 누른 채 끌기: 짧은 구간(20ms)을 이어 붙이는 continueStroke (안드로이드 8+)
+ *  - 흔들기(금맥 씻기): 누른 채 좌/우 끝을 20ms 마다 번갈아 이동
+ *  - 탭 / 문지르기(한 붓 경로): 한 번짜리 동작. 누르고 있던 손은 먼저 뗌 */
 public class TouchService extends AccessibilityService {
     static volatile TouchService I;
     private static final long SEG = 20;           // 한 구간 길이 (ms)
+    private static final long SHAKE_SEG = 12;     // 흔들기 반왕복 시간 (ms)
 
     private final Handler h = new Handler(Looper.getMainLooper());
     // 봇이 원하는 상태 (아무 스레드에서나 바꿈)
     private volatile boolean wantDown = false;
     private volatile float wantX, wantY;
     private volatile int downSeq = 0;
+    private volatile boolean shaking = false;
+    private volatile float shCx, shCy, shAmp;
+    private volatile Path oneShot = null;          // 탭/문지르기 경로
+    private volatile long oneShotMs = 0;
+    private volatile boolean oneShotBusy = false;
     // 실제 상태 (메인 스레드에서만)
     private GestureDescription.StrokeDescription stroke = null;
     private boolean inFlight = false, ending = false;
     private int curSeq = -1;
     private float lx, ly;
-    private boolean wiggle = false;
+    private boolean wiggle = false, side = false;
     private final Runnable pumpR = this::pump;
 
     @Override protected void onServiceConnected() { I = this; }
@@ -31,13 +39,52 @@ public class TouchService extends AccessibilityService {
     @Override public void onInterrupt() {}
     @Override public void onDestroy() { I = null; super.onDestroy(); }
 
-    // ── 봇이 부르는 함수 (화면 픽셀 좌표)
-    public void down(float x, float y) { wantX = x; wantY = y; wantDown = true; downSeq++; h.post(pumpR); }
+    // ── 공 모드 (화면 픽셀 좌표)
+    public void down(float x, float y) { shaking = false; wantX = x; wantY = y; wantDown = true; downSeq++; h.post(pumpR); }
     public void moveTo(float x) { wantX = x; h.post(pumpR); }
-    public void up() { wantDown = false; h.post(pumpR); }
+    public void moveTo(float x, float y) { wantX = x; wantY = y; h.post(pumpR); }
+    public void up() { shaking = false; wantDown = false; h.post(pumpR); }
+    public boolean isDownWanted() { return wantDown; }
+
+    // ── 금맥 모드
+    /** 누른 채 (cx±amp, cy) 를 빠르게 왕복. 흔드는 중이면 중심/폭만 바꿈 */
+    public void shake(float cx, float cy, float amp) {
+        shCx = cx; shCy = cy; shAmp = amp;
+        if (!shaking || !wantDown) { wantX = cx; wantY = cy; wantDown = true; downSeq++; }
+        shaking = true;
+        h.post(pumpR);
+    }
+    public void stopShake() { if (shaking) { shaking = false; wantDown = false; h.post(pumpR); } }
+    /** 손을 뗐다가 다시 누름 */
+    public void repress() { if (wantDown) { downSeq++; h.post(pumpR); } }
+    public void tap(float x, float y) {
+        Path p = new Path();
+        p.moveTo(x, y);
+        p.lineTo(x + 0.5f, y);
+        queueOneShot(p, 40);
+    }
+    /** 점들을 따라 한 붓으로 문지르기 */
+    public void drag(float[] xs, float[] ys, long ms) {
+        if (xs.length == 0) return;
+        Path p = new Path();
+        p.moveTo(xs[0], ys[0]);
+        if (xs.length == 1) p.lineTo(xs[0] + 0.5f, ys[0]);
+        for (int i = 1; i < xs.length; i++) p.lineTo(xs[i], ys[i]);
+        queueOneShot(p, Math.max(40, Math.min(ms, 59000)));
+    }
+    public boolean busy() { return oneShotBusy; }
+
+    private void queueOneShot(Path p, long ms) {
+        oneShotBusy = true;
+        oneShotMs = ms;
+        oneShot = p;
+        shaking = false;
+        wantDown = false;          // 누르고 있던 손은 뗌
+        h.post(pumpR);
+    }
 
     private Path seg(float x0, float y0, float x1, float y1) {
-        if (x0 == x1 && y0 == y1) {                // 제자리 유지: 길이 0 경로는 거부될 수 있어 0.01px 흔들기
+        if (x0 == x1 && y0 == y1) {                // 길이 0 경로는 거부될 수 있어 0.01px 흔들기
             wiggle = !wiggle;
             x1 = x0 + (wiggle ? 0.01f : -0.01f);
         }
@@ -48,22 +95,42 @@ public class TouchService extends AccessibilityService {
         return p;
     }
 
+    private float targetX() {
+        if (shaking) { side = !side; return clampX(shCx + (side ? shAmp : -shAmp)); }
+        return clampX(wantX);
+    }
+    private float targetY() { return shaking ? shCy : wantY; }
+
     private void pump() {
         if (inFlight) return;
         if (stroke == null) {
+            Path os = oneShot;
+            if (os != null) {                         // 탭/문지르기 실행
+                oneShot = null;
+                GestureDescription g = new GestureDescription.Builder()
+                        .addStroke(new GestureDescription.StrokeDescription(os, 0, oneShotMs)).build();
+                inFlight = true;
+                boolean ok = dispatchGesture(g, new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription gd) { inFlight = false; oneShotBusy = oneShot != null; h.postDelayed(pumpR, 30); }
+                    @Override public void onCancelled(GestureDescription gd) { inFlight = false; oneShotBusy = oneShot != null; h.postDelayed(pumpR, 30); }
+                }, h);
+                if (!ok) { inFlight = false; oneShotBusy = oneShot != null; }
+                return;
+            }
             if (!wantDown) return;
-            float x = clampX(wantX), y = wantY;
+            float x = shaking ? clampX(shCx) : clampX(wantX), y = targetY();
             curSeq = downSeq;
             stroke = new GestureDescription.StrokeDescription(seg(x, y, x, y), 0, SEG, true);
             ending = false;
             dispatch();
             return;
         }
-        // 떼기 요청이거나 새로 누르기(발사) 요청이면 지금 손가락을 뗌
-        ending = !wantDown || downSeq != curSeq;
-        float tx = ending ? lx : clampX(wantX);
+        // 떼기 요청 / 다시 누르기 요청 / 한 번짜리 동작 대기 → 지금 손가락을 뗌
+        ending = !wantDown || downSeq != curSeq || oneShot != null;
+        float tx = ending ? lx : targetX();
+        float ty = ending ? ly : targetY();
         try {
-            stroke = stroke.continueStroke(seg(lx, ly, tx, ly), 0, SEG, !ending);
+            stroke = stroke.continueStroke(seg(lx, ly, tx, ty), 0, (shaking && !ending) ? SHAKE_SEG : SEG, !ending);
         } catch (RuntimeException ex) {
             stroke = null; ending = false;
             h.postDelayed(pumpR, 30);
@@ -85,17 +152,16 @@ public class TouchService extends AccessibilityService {
                 inFlight = false;
                 if (ending) {
                     stroke = null; ending = false;
-                    h.postDelayed(pumpR, 50);          // 떼고 50ms 뒤에 다시 누름 (PC 봇과 같게)
+                    h.postDelayed(pumpR, oneShot != null ? 10 : 50);   // 떼고 50ms 뒤 다시 누름
                 } else pump();
             }
 
             @Override public void onCancelled(GestureDescription gd) {
                 inFlight = false; stroke = null; ending = false;
-                wantDown = false;                      // 사람이 화면을 만졌거나 시스템이 취소 → 일단 손 뗀 상태로
+                if (oneShot != null) { h.postDelayed(pumpR, 30); return; }
+                wantDown = false; shaking = false;        // 사람이 화면을 만졌거나 시스템이 취소
             }
         }, h);
         if (!ok) { inFlight = false; stroke = null; }
     }
-
-    public boolean isDownWanted() { return wantDown; }
 }

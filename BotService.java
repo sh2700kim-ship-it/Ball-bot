@@ -32,6 +32,7 @@ import android.widget.TextView;
 
 import com.ballbot.core.Bot;
 import com.ballbot.core.Cfg;
+import com.ballbot.core.GoldBot;
 
 import java.nio.ByteBuffer;
 
@@ -51,6 +52,8 @@ public class BotService extends Service {
 
     private volatile boolean running = false;
     private volatile Bot bot = new Bot();
+    private volatile GoldBot gold = new GoldBot();
+    private volatile boolean goldMode = false;   // 금맥찾기 모드
     private int pw, ph;
     private float scale;
     private int[] px;
@@ -96,9 +99,9 @@ public class BotService extends Service {
 
     private void startForegroundNow() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        nm.createNotificationChannel(new NotificationChannel("bot", "공 봇", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("bot", "공/금맥 봇", NotificationManager.IMPORTANCE_LOW));
         Notification n = new Notification.Builder(this, "bot")
-                .setContentTitle("공 봇 실행 중")
+                .setContentTitle("공/금맥 봇 실행 중")
                 .setContentText("화면 왼쪽 위 ▶ 버튼으로 시작/정지")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build();
@@ -133,18 +136,34 @@ public class BotService extends Service {
             return;
         }
         double now = SystemClock.elapsedRealtimeNanos() / 1e9;
-        bot.step(px, pw, ph, now, new Bot.Touch() {
-            @Override public boolean isDown() { return ts.isDownWanted(); }
-            @Override public void down(double x, double y) { ts.down((float) (x * scale), (float) (y * scale)); }
-            @Override public void moveTo(double x, double y) { ts.moveTo((float) (x * scale)); }
-            @Override public void up() { ts.up(); }
-        });
+        if (goldMode) {
+            gold.step(px, pw, ph, now, new GoldBot.Touch() {
+                @Override public void tap(double x, double y) { ts.tap((float) (x * scale), (float) (y * scale)); }
+                @Override public void shake(double cx, double cy, double amp) { ts.shake((float) (cx * scale), (float) (cy * scale), (float) (amp * scale)); }
+                @Override public void stopShake() { ts.stopShake(); }
+                @Override public void repress() { ts.repress(); }
+                @Override public void drag(double[] xs, double[] ys, long ms) {
+                    float[] fx = new float[xs.length], fy = new float[ys.length];
+                    for (int i = 0; i < xs.length; i++) { fx[i] = (float) (xs[i] * scale); fy[i] = (float) (ys[i] * scale); }
+                    ts.drag(fx, fy, ms);
+                }
+                @Override public boolean busy() { return ts.busy(); }
+            });
+        } else {
+            bot.step(px, pw, ph, now, new Bot.Touch() {
+                @Override public boolean isDown() { return ts.isDownWanted(); }
+                @Override public void down(double x, double y) { ts.down((float) (x * scale), (float) (y * scale)); }
+                @Override public void moveTo(double x, double y) { ts.moveTo((float) (x * scale)); }
+                @Override public void up() { ts.up(); }
+            });
+        }
         frames++;
         long t = SystemClock.elapsedRealtime();
         if (t - statT > 700) {
             fps = frames * 1000.0 / Math.max(1, t - statT);
             frames = 0; statT = t;
-            updateStatus(String.format("%.0ffps 공%d 구멍%d %s%s", fps, bot.nBalls, bot.nHoles,
+            if (goldMode) updateStatus(String.format("%.0ffps 금맥 %s | %s", fps, gold.kind, gold.lastLog));
+            else updateStatus(String.format("%.0ffps 공%d 구멍%d %s%s", fps, bot.nBalls, bot.nHoles,
                     bot.paddleSeen ? "" : "판? ", bot.kind));
         }
     }
@@ -164,7 +183,16 @@ public class BotService extends Service {
         toggle.setOnClickListener(v -> {
             running = !running;
             toggle.setText(running ? "■" : "▶");
-            if (running) bot = new Bot();                     // 새로 시작
+            if (running) { bot = new Bot(); gold = new GoldBot(); }   // 새로 시작
+        });
+        Button mode = new Button(this);
+        mode.setText("공");
+        mode.setOnClickListener(v -> {
+            goldMode = !goldMode;
+            mode.setText(goldMode ? "금" : "공");
+            TouchService t2 = TouchService.I;
+            if (t2 != null) t2.up();
+            bot = new Bot(); gold = new GoldBot();
         });
         Button close = new Button(this);
         close.setText("✕");
@@ -175,6 +203,7 @@ public class BotService extends Service {
         status.setPadding(12, 0, 12, 0);
         status.setText("정지됨 (▶ 눌러 시작)");
         overlay.addView(toggle);
+        overlay.addView(mode);
         overlay.addView(status);
         overlay.addView(close);
 

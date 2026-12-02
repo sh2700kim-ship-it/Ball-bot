@@ -4,7 +4,7 @@ plugins {
 }
 
 def gen = new File(buildDir, "flat")
-def coreFiles = ['Bot', 'Cfg', 'Geo', 'PaddleDetector', 'Planner', 'Tracker', 'Vision']
+def coreFiles = ['Bot', 'Cfg', 'Geo', 'GoldBot', 'PaddleDetector', 'Planner', 'Tracker', 'Vision']
 def appFiles = ['BotService', 'MainActivity', 'TouchService']
 delete gen
 copy { from(coreFiles.collect { "${it}.java" }); into "$gen/java/com/ballbot/core" }
@@ -21,8 +21,8 @@ android {
         applicationId 'com.ballbot'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '2.0'
     }
 
     sourceSets {

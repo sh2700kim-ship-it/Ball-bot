@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">공 봇</string>
-    <string name="acc_desc">공 봇이 게임 화면의 바닥판을 대신 움직이기 위해 터치를 보냅니다. 화면 내용을 읽거나 저장하지 않습니다.</string>
+    <string name="app_name">공·금맥 봇</string>
+    <string name="acc_desc">공·금맥 봇이 게임 화면의 바닥판·접시를 대신 움직이기 위해 터치를 보냅니다. 화면 내용을 읽거나 저장하지 않습니다.</string>
 </resources>
