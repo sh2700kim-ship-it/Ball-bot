@@ -23,8 +23,8 @@ public class TouchService extends AccessibilityService {
     private volatile int downSeq = 0;
     private volatile boolean shaking = false;
     private volatile float shCx, shCy, shAmp;
-    private volatile Path oneShot = null;          // 탭/문지르기 경로
-    private volatile long oneShotMs = 0;
+    private volatile Path[] oneShot = null;        // 탭/문지르기 경로 (손가락 여러 개 가능)
+    private volatile long[] oneShotMs = null;
     private volatile boolean oneShotBusy = false;
     // 실제 상태 (메인 스레드에서만)
     private GestureDescription.StrokeDescription stroke = null;
@@ -61,20 +61,30 @@ public class TouchService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x, y);
         p.lineTo(x + 0.5f, y);
-        queueOneShot(p, 40);
+        queueOneShot(new Path[]{p}, new long[]{40});
     }
-    /** 점들을 따라 한 붓으로 문지르기 */
-    public void drag(float[] xs, float[] ys, long ms) {
-        if (xs.length == 0) return;
-        Path p = new Path();
-        p.moveTo(xs[0], ys[0]);
-        if (xs.length == 1) p.lineTo(xs[0] + 0.5f, ys[0]);
-        for (int i = 1; i < xs.length; i++) p.lineTo(xs[i], ys[i]);
-        queueOneShot(p, Math.max(40, Math.min(ms, 59000)));
+    /** 여러 손가락으로 동시에 문지르기 (손가락 i: xs[i], ys[i] 점들을 ms[i] 동안) */
+    public void drag(float[][] xs, float[][] ys, long[] ms) {
+        int n = Math.min(xs.length, Math.min(10, GestureDescription.getMaxStrokeCount()));
+        if (n <= 0) return;
+        Path[] ps = new Path[n];
+        long[] ds = new long[n];
+        float W = getResources().getDisplayMetrics().widthPixels, H = getResources().getDisplayMetrics().heightPixels;
+        for (int i = 0; i < n; i++) {
+            Path p = new Path();
+            float x0 = clamp(xs[i][0], W), y0 = clamp(ys[i][0], H);
+            p.moveTo(x0, y0);
+            if (xs[i].length == 1) p.lineTo(x0 + 0.5f, y0);
+            for (int j = 1; j < xs[i].length; j++) p.lineTo(clamp(xs[i][j], W), clamp(ys[i][j], H));
+            ps[i] = p;
+            ds[i] = Math.max(40, Math.min(ms[i], 59000));
+        }
+        queueOneShot(ps, ds);
     }
+    private static float clamp(float v, float lim) { return Math.max(1, Math.min(lim - 1, v)); }
     public boolean busy() { return oneShotBusy; }
 
-    private void queueOneShot(Path p, long ms) {
+    private void queueOneShot(Path[] p, long[] ms) {
         oneShotBusy = true;
         oneShotMs = ms;
         oneShot = p;
@@ -104,11 +114,13 @@ public class TouchService extends AccessibilityService {
     private void pump() {
         if (inFlight) return;
         if (stroke == null) {
-            Path os = oneShot;
-            if (os != null) {                         // 탭/문지르기 실행
+            Path[] os = oneShot;
+            if (os != null) {                         // 탭/문지르기 실행 (손가락 여러 개 동시)
                 oneShot = null;
-                GestureDescription g = new GestureDescription.Builder()
-                        .addStroke(new GestureDescription.StrokeDescription(os, 0, oneShotMs)).build();
+                long[] ms = oneShotMs;
+                GestureDescription.Builder b = new GestureDescription.Builder();
+                for (int i = 0; i < os.length; i++) b.addStroke(new GestureDescription.StrokeDescription(os[i], 0, ms[i]));
+                GestureDescription g = b.build();
                 inFlight = true;
                 boolean ok = dispatchGesture(g, new GestureResultCallback() {
                     @Override public void onCompleted(GestureDescription gd) { inFlight = false; oneShotBusy = oneShot != null; h.postDelayed(pumpR, 30); }

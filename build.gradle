@@ -17,12 +17,22 @@ android {
     namespace 'com.ballbot'
     compileSdk 34
 
+    // 항상 같은 서명 키로 빌드 → 새 버전을 지우지 않고 덮어 설치 가능 (권한 설정도 대부분 유지)
+    signingConfigs {
+        debug {
+            storeFile file('ballbot.keystore')
+            storePassword 'ballbot123'
+            keyAlias 'ballbot'
+            keyPassword 'ballbot123'
+        }
+    }
+
     defaultConfig {
         applicationId 'com.ballbot'
         minSdk 26
         targetSdk 34
-        versionCode 2
-        versionName '2.0'
+        versionCode 3
+        versionName '2.1'
     }
 
     sourceSets {

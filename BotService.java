@@ -60,6 +60,8 @@ public class BotService extends Service {
     private byte[] buf;
     private int frames = 0;
     private long statT = 0;
+    private double boostChk = -9, boostT = -9;
+    private int boostN = 0;
     private double fps = 0;
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -142,14 +144,33 @@ public class BotService extends Service {
                 @Override public void shake(double cx, double cy, double amp) { ts.shake((float) (cx * scale), (float) (cy * scale), (float) (amp * scale)); }
                 @Override public void stopShake() { ts.stopShake(); }
                 @Override public void repress() { ts.repress(); }
-                @Override public void drag(double[] xs, double[] ys, long ms) {
-                    float[] fx = new float[xs.length], fy = new float[ys.length];
-                    for (int i = 0; i < xs.length; i++) { fx[i] = (float) (xs[i] * scale); fy[i] = (float) (ys[i] * scale); }
+                @Override public void drag(double[][] xs, double[][] ys, long[] ms) {
+                    float[][] fx = new float[xs.length][], fy = new float[ys.length][];
+                    for (int i = 0; i < xs.length; i++) {
+                        fx[i] = new float[xs[i].length]; fy[i] = new float[ys[i].length];
+                        for (int j = 0; j < xs[i].length; j++) { fx[i][j] = (float) (xs[i][j] * scale); fy[i][j] = (float) (ys[i][j] * scale); }
+                    }
                     ts.drag(fx, fy, ms);
                 }
                 @Override public boolean busy() { return ts.busy(); }
             });
         } else {
+            // '바로 받기' 버튼이 보이면 자동으로 누르기 (PC 공 봇과 같음: 0.3초마다 확인, 누른 뒤 3초 쉼)
+            if (now - boostChk > 0.3) {
+                boostChk = now;
+                if (now - boostT > 3.0) {
+                    double[] bp = GoldBot.findBoost(px, pw, ph);
+                    if (bp != null) {
+                        boostT = now;
+                        ts.up();
+                        ts.tap((float) (bp[0] * scale), (float) (bp[1] * scale));
+                        boostN++;
+                        updateStatus("'바로 받기' 눌렀음 (" + boostN + "번)");
+                        return;
+                    }
+                }
+            }
+            if (ts.busy()) return;
             bot.step(px, pw, ph, now, new Bot.Touch() {
                 @Override public boolean isDown() { return ts.isDownWanted(); }
                 @Override public void down(double x, double y) { ts.down((float) (x * scale), (float) (y * scale)); }

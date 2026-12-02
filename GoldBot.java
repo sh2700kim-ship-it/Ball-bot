@@ -25,8 +25,8 @@ public final class GoldBot {
         void stopShake();
         /** 손을 뗐다가 다시 누름 (접시가 안 움직일 때) */
         void repress();
-        /** 누른 채로 점들을 따라 빠르게 문지르기 (ms 동안) */
-        void drag(double[] xs, double[] ys, long ms);
+        /** 여러 손가락으로 동시에 문지르기: 손가락 i 가 (xs[i], ys[i]) 점들을 ms[i] 동안 따라감 */
+        void drag(double[][] xs, double[][] ys, long[] ms);
         boolean busy();
     }
 
@@ -586,7 +586,7 @@ public final class GoldBot {
     }
 
     // ── '바로 받기' 버튼 (보라→주황)
-    static double[] findBoost(int[] px, int w, int h) {
+    public static double[] findBoost(int[] px, int w, int h) {
         int W = w;
         List<Integer> rows = new ArrayList<>();
         for (int y = 0; y < h; y++) {
@@ -871,19 +871,71 @@ public final class GoldBot {
         return clear > 30 && (gb == null || gb[2] < 15);
     }
 
+    /** 금 칸들을 '줄'끼리 묶음 (가까운 칸끼리 연결, 점선 틈도 이어지게 칸 2.5개 거리까지) */
+    static List<List<double[]>> lines(List<double[]> pts, double link) {
+        int n = pts.size();
+        int[] lab = new int[n];
+        Arrays.fill(lab, -1);
+        List<List<double[]>> out = new ArrayList<>();
+        int[] q = new int[n];
+        for (int i = 0; i < n; i++) {
+            if (lab[i] >= 0) continue;
+            List<double[]> g = new ArrayList<>();
+            int qh = 0, qt = 0;
+            q[qt++] = i; lab[i] = out.size();
+            while (qh < qt) {
+                int p = q[qh++];
+                g.add(pts.get(p));
+                for (int j = 0; j < n; j++) {
+                    if (lab[j] >= 0) continue;
+                    if (Math.abs(pts.get(j)[0] - pts.get(p)[0]) <= link && Math.abs(pts.get(j)[1] - pts.get(p)[1]) <= link) {
+                        lab[j] = out.size(); q[qt++] = j;
+                    }
+                }
+            }
+            out.add(g);
+        }
+        out.sort((x, y) -> y.size() - x.size());
+        return out;
+    }
+
+    /** 한 줄을 한 붓으로: 한쪽 끝(아무 점에서 가장 먼 점)에서 출발해 가까운 점 순서로 */
+    static List<double[]> strokeOf(List<double[]> g) {
+        double[] p0 = g.get(0), far = p0;
+        double bd = -1;
+        for (double[] p : g) { double d = Math.hypot(p[0] - p0[0], p[1] - p0[1]); if (d > bd) { bd = d; far = p; } }
+        return orderPath(g, far[0], far[1]);
+    }
+
+    static final int MAX_FINGERS = 10;
+
     private void under(int[] px, int w, int h, double now, Touch t) {
         if (now - sceneT < 0.4) return;
         List<double[]> pts = underPoints(px, w, h);
         if (pts.size() < 2) { kind = "지하: 금 없음"; return; }
-        List<double[]> p = orderPath(pts, w / 2.0, h * 0.5);
-        double[] xs = new double[p.size()], ys = new double[p.size()];
-        double len = 0;
-        for (int i = 0; i < p.size(); i++) {
-            xs[i] = p.get(i)[0]; ys[i] = p.get(i)[1];
-            if (i > 0) len += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
+        int c = Math.max(4, (int) (SCRUB_CELL * w));
+        List<List<double[]>> gs = lines(pts, 2.5 * c);
+        // 손가락은 최대 10개: 큰 줄 9개는 손가락 하나씩, 나머지 작은 줄들은 마지막 손가락이 이어서
+        if (gs.size() > MAX_FINGERS) {
+            List<double[]> rest = new ArrayList<>();
+            for (int i = MAX_FINGERS - 1; i < gs.size(); i++) rest.addAll(gs.get(i));
+            gs = new ArrayList<>(gs.subList(0, MAX_FINGERS - 1));
+            gs.add(rest);
         }
-        long ms = Math.max(60, Math.round(len / (SCRUB_SPEED * w) * 1000));
+        int k = gs.size();
+        double[][] xs = new double[k][], ys = new double[k][];
+        long[] ms = new long[k];
+        for (int i = 0; i < k; i++) {
+            List<double[]> p = strokeOf(gs.get(i));
+            xs[i] = new double[p.size()]; ys[i] = new double[p.size()];
+            double len = 0;
+            for (int j = 0; j < p.size(); j++) {
+                xs[i][j] = p.get(j)[0]; ys[i][j] = p.get(j)[1];
+                if (j > 0) len += Math.hypot(xs[i][j] - xs[i][j - 1], ys[i][j] - ys[i][j - 1]);
+            }
+            ms[i] = Math.max(60, Math.round(len / (SCRUB_SPEED * w) * 1000));
+        }
         t.drag(xs, ys, ms);
-        kind = "지하 문지르기 " + pts.size() + "칸";
+        kind = "지하 문지르기 " + pts.size() + "칸, 손가락 " + k + "개 동시";
     }
 }
