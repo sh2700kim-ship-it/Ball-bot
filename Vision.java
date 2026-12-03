@@ -43,26 +43,68 @@ public final class Vision {
         return hh >= 10 && hh <= 35;
     }
 
-    /** 공 목록: {x, y, r} */
+    /** 공 목록: {x, y, r} — 같은 결과를 내면서 빠르게 (폰이 느려져도 프레임 유지) */
     public static List<double[]> balls(int[] px, int w, int h) {
         int y0 = (int) (h * Cfg.DETECT_TOP), y1 = (int) (h * Cfg.DETECT_BOTTOM);
         int bh = y1 - y0;
         double rmin = Cfg.BALL_R_MIN * w, rmax = Cfg.BALL_R_MAX * w;
         int k = w < 700 ? 2 : 3;
-        List<double[]> out = new ArrayList<>();
-        for (int m = 0; m < 2; m++) {
-            boolean[] mk = new boolean[bh * w];
-            for (int y = 0; y < bh; y++) {
-                int o = (y + y0) * w;
-                for (int x = 0; x < w; x++) {
-                    int c = px[o + x];
-                    mk[y * w + x] = m == 0 ? white(c) : orange(c);
+        int n = bh * w;
+        if (mW == null || mW.length < n) { mW = new boolean[n]; mO = new boolean[n]; tmpE = new boolean[n]; tmpD = new boolean[n]; }
+        boolean anyW = false, anyO = false;
+        for (int y = 0; y < bh; y++) {
+            int o = (y + y0) * w, q = y * w;
+            for (int x = 0; x < w; x++) {
+                int c = px[o + x];
+                int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+                int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                boolean wv = false, ov = false;
+                if (mx >= 225) {
+                    int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                    int ss = (int) Math.round(255.0 * (mx - mn) / mx);
+                    if (ss <= 45) wv = true;
+                    else if (mx >= 230 && ss >= 60 && ss <= 150) { int hh = hue(c); ov = hh >= 10 && hh <= 35; }
                 }
+                mW[q + x] = wv; mO[q + x] = ov;
+                anyW |= wv; anyO |= ov;
             }
-            mk = open(mk, w, bh, k);
-            components(mk, w, bh, y0, rmin, rmax, out);
         }
+        List<double[]> out = new ArrayList<>();
+        if (anyW) components(openFast(mW, w, bh, k), w, bh, y0, rmin, rmax, out);
+        if (anyO) components(openFast(mO, w, bh, k), w, bh, y0, rmin, rmax, out);
         return out;
+    }
+
+    private static boolean[] mW, mO, tmpE, tmpD;
+
+    /** open() 과 같은 결과 (k=2 일 때 빠른 길) */
+    static boolean[] openFast(boolean[] m, int w, int h, int k) {
+        if (k != 2) {
+            boolean[] mm = new boolean[w * h];
+            System.arraycopy(m, 0, mm, 0, w * h);
+            return open(mm, w, h, k);
+        }
+        // k=2, 앵커 1: 침식 e(y,x) = m 의 (y-1..y, x-1..x) 중 화면 안 칸이 모두 참
+        boolean[] e = tmpE, d = tmpD;
+        for (int y = 0; y < h; y++) {
+            int q = y * w, p = (y - 1) * w;
+            for (int x = 0; x < w; x++) {
+                boolean v = m[q + x];
+                if (v && x > 0) v = m[q + x - 1];
+                if (v && y > 0) { v = m[p + x]; if (v && x > 0) v = m[p + x - 1]; }
+                e[q + x] = v;
+            }
+        }
+        // 팽창 d(y,x) = e 의 (y-1..y, x-1..x) 중 하나라도 참 (open() 과 같은 앵커)
+        for (int y = 0; y < h; y++) {
+            int q = y * w, p = (y - 1) * w;
+            for (int x = 0; x < w; x++) {
+                boolean v = e[q + x] || (x > 0 && e[q + x - 1]);
+                if (!v && y > 0) v = e[p + x] || (x > 0 && e[p + x - 1]);
+                d[q + x] = v;
+            }
+        }
+        return d;      // 다음 openFast 호출 전에 바로 쓰고 버림 (매 프레임 큰 배열 새로 만들지 않게)
     }
 
     /** 모폴로지 열기 (k×k 침식 후 팽창, OpenCV 기본 앵커 = 커널 중심) */
@@ -93,10 +135,16 @@ public final class Vision {
         return d;
     }
 
+    private static boolean[] cSeen;
+    private static int[] cQ;
+
     static void components(boolean[] mk, int w, int h, int y0, double rmin, double rmax, List<double[]> out) {
-        boolean[] seen = new boolean[mk.length];
-        int[] q = new int[mk.length];
-        for (int i = 0; i < mk.length; i++) {
+        int len = w * h;
+        if (cSeen == null || cSeen.length < len) { cSeen = new boolean[len]; cQ = new int[len]; }
+        boolean[] seen = cSeen;
+        int[] q = cQ;
+        java.util.Arrays.fill(seen, 0, len, false);
+        for (int i = 0; i < len; i++) {
             if (!mk[i] || seen[i]) continue;
             int qh = 0, qt = 0;
             q[qt++] = i; seen[i] = true;
