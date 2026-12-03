@@ -45,7 +45,9 @@ public final class Planner {
             for (Tracker.Pred p : preds) if (p.t >= lat && p.t <= tmin + 0.5) soon++;
             if (soon >= 2) {
                 double bestC = curX, bestW = -1;
+                int bestN = 0;
                 double cover = half * 0.85;
+                Double prevT = "여러공".equals(kind) ? target : null;
                 for (Tracker.Pred c : preds) {
                     if (c.t < lat) continue;
                     // 후보 자리: 공 하나 위치, 또는 두 공 사이 가운데
@@ -55,17 +57,23 @@ public final class Planner {
                         if (Math.abs(c.x - c2.x) > 2 * cover) continue;
                         cx = clip(cx, wl, wr, lim);
                         double wsum = 0;
+                        int ncov = 0;
                         for (Tracker.Pred p : preds) {
                             if (p.t < lat || p.t > tmin + 1.0) continue;
                             if (Math.abs(p.x - cx) > cover) continue;
                             if (Math.abs(cx - curX) > spd * (p.t - lat) * 0.9 + half * 0.3) continue;   // 그 공이 올 때까지 못 가면 제외
                             wsum += 1.0 / (0.25 + p.t);
+                            ncov++;
                         }
                         wsum -= 0.0005 * Math.abs(cx - curX);
-                        if (wsum > bestW) { bestW = wsum; bestC = cx; }
+                        if (prevT != null && Math.abs(cx - prevT) < half * 0.5) wsum += 0.6;   // 정한 자리를 자주 바꾸지 않게 (판이 왔다갔다 하며 둘 다 놓치는 것 방지)
+                        if (wsum > bestW) { bestW = wsum; bestC = cx; bestN = ncov; }
                     }
                 }
-                if (bestW > 0) {
+                // 한 자리에서 2개 이상 받을 수 있을 때만 '여러공' (서로 멀리 떨어진 공 2개면 원래 방식: 먼저 오는 공 하나)
+                //  (이미 '여러공'으로 정한 자리 근처면 1개만 남아도 그대로 유지 → 방식이 오락가락하지 않게)
+                boolean keep = prevT != null && bestN >= 1 && Math.abs(bestC - prevT) < half * 0.85;
+                if (bestW > 0 && (bestN >= 2 || keep)) {
                     tid = null;
                     target = bestC;
                     kind = "여러공";
