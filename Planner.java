@@ -36,6 +36,44 @@ public final class Planner {
         double[] hcs = new double[holes.size()];
         for (int i = 0; i < hcs.length; i++) hcs[i] = (holes.get(i)[0] + holes.get(i)[1]) / 2;
 
+        // 공이 여러 개 거의 같이 떨어질 때(멀티볼): 겨냥보다 '최대한 많이 받기'
+        //  다음 0.5초 안에 떨어지는 공이 2개 이상이면, 판 폭 안에 가장 많이(빨리 떨어지는 공일수록 중요하게) 들어오는 자리로
+        {
+            double tmin = Double.MAX_VALUE;
+            for (Tracker.Pred p : preds) if (p.t >= lat) tmin = Math.min(tmin, p.t);
+            int soon = 0;
+            for (Tracker.Pred p : preds) if (p.t >= lat && p.t <= tmin + 0.5) soon++;
+            if (soon >= 2) {
+                double bestC = curX, bestW = -1;
+                double cover = half * 0.85;
+                for (Tracker.Pred c : preds) {
+                    if (c.t < lat) continue;
+                    // 후보 자리: 공 하나 위치, 또는 두 공 사이 가운데
+                    for (Tracker.Pred c2 : preds) {
+                        if (c2.t < lat) continue;
+                        double cx = (c.tid == c2.tid) ? c.x : (c.x + c2.x) / 2;
+                        if (Math.abs(c.x - c2.x) > 2 * cover) continue;
+                        cx = clip(cx, wl, wr, lim);
+                        double wsum = 0;
+                        for (Tracker.Pred p : preds) {
+                            if (p.t < lat || p.t > tmin + 1.0) continue;
+                            if (Math.abs(p.x - cx) > cover) continue;
+                            if (Math.abs(cx - curX) > spd * (p.t - lat) * 0.9 + half * 0.3) continue;   // 그 공이 올 때까지 못 가면 제외
+                            wsum += 1.0 / (0.25 + p.t);
+                        }
+                        wsum -= 0.0005 * Math.abs(cx - curX);
+                        if (wsum > bestW) { bestW = wsum; bestC = cx; }
+                    }
+                }
+                if (bestW > 0) {
+                    tid = null;
+                    target = bestC;
+                    kind = "여러공";
+                    lastSeen = now;
+                    return new Result(target, false, kind);
+                }
+            }
+        }
         for (Tracker.Pred p : preds)
             if (tid != null && p.tid == tid && p.t < lock) {
                 lastSeen = now;
