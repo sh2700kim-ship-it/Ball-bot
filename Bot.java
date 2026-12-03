@@ -29,6 +29,8 @@ public final class Bot {
     public int nBalls = 0, nHoles = 0;
     public boolean paddleSeen = false;
     public int launches = 0;
+    // 기록용 (BotService 가 매 프레임 파일에 씀)
+    public String dbg = "";
 
     public boolean isIdle() { return idle; }
 
@@ -84,6 +86,18 @@ public final class Bot {
                 Cfg.PADDLE_SPEED * w);
         kind = res.kind;
         Double target = res.hold ? null : res.target;
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.append(String.format(java.util.Locale.US, "%.1f,%.1f,%s,%.1f,%d,%d,", curX, paddleY, pad != null ? "1" : "0", wallY, holes.size(), predsB.size()));
+            for (double[] hb : holes) sb.append(String.format(java.util.Locale.US, "%.0f-%.0f ", hb[0], hb[1]));
+            sb.append(',');
+            for (Tracker.Pred p : predsB) sb.append(String.format(java.util.Locale.US, "%d:%.2f:%.0f ", p.tid, p.t, p.x));
+            sb.append(',');
+            int nb = 0;
+            for (double[] b : balls) if (b[1] > wallY && nb++ < 8) sb.append(String.format(java.util.Locale.US, "%.0f:%.0f ", b[0], b[1]));
+            sb.append(',').append(res.hold ? "HOLD" : (res.target != null ? String.format(java.util.Locale.US, "%.1f", res.target) : ""));
+            dbg = sb.toString();
+        }
 
         // 발사: 바를 누르는 순간 판이 그 x 로 점프하며 발사 → 처음부터 구멍 정렬 위치를 누름
         if (pad != null)

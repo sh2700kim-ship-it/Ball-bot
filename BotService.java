@@ -61,6 +61,9 @@ public class BotService extends Service {
     private int frames = 0;
     private long statT = 0;
     private double boostChk = -9, boostT = -9;
+    private java.io.Writer logW = null;
+    private int logLines = 0;
+    private long logFlushT = 0;
     private int boostN = 0;
     private double fps = 0;
 
@@ -109,6 +112,27 @@ public class BotService extends Service {
                 .build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         else startForeground(1, n);
+    }
+
+    /** 공 모드 기록: 폰의 Android/data/com.ballbot/files/botlog_*.csv (PC의 pull_log.bat 로 가져감) */
+    private void writeLog(double now, boolean down) {
+        try {
+            if (logW == null || logLines > 150000) {
+                if (logW != null) logW.close();
+                java.io.File dir = getExternalFilesDir(null);
+                if (dir == null) return;
+                String name = new java.text.SimpleDateFormat("MMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+                logW = new java.io.BufferedWriter(new java.io.FileWriter(new java.io.File(dir, "botlog_" + name + ".csv")), 1 << 16);
+                logW.write("t,fps,nBalls,kind,curX,paddleY,padSeen,wallY,nHoles,nPreds,holes,preds(id:t:x),balls(x:y),target,down\n");
+                logLines = 0;
+            }
+            logW.write(String.format(java.util.Locale.US, "%.3f,%.0f,%d,%s,%s,%d\n", now, fps, bot.nBalls, bot.kind, bot.dbg, down ? 1 : 0));
+            logLines++;
+            long t = SystemClock.elapsedRealtime();
+            if (t - logFlushT > 1000) { logW.flush(); logFlushT = t; }
+        } catch (java.io.IOException e) {
+            logW = null;
+        }
     }
 
     // ── 매 프레임
@@ -171,12 +195,14 @@ public class BotService extends Service {
                 }
             }
             if (ts.busy()) return;
+            bot.dbg = "";
             bot.step(px, pw, ph, now, new Bot.Touch() {
                 @Override public boolean isDown() { return ts.isDownWanted(); }
                 @Override public void down(double x, double y) { ts.down((float) (x * scale), (float) (y * scale)); }
                 @Override public void moveTo(double x, double y) { ts.moveTo((float) (x * scale)); }
                 @Override public void up() { ts.up(); }
             });
+            writeLog(now, ts.isDownWanted());
         }
         frames++;
         long t = SystemClock.elapsedRealtime();
@@ -258,6 +284,7 @@ public class BotService extends Service {
         running = false;
         TouchService ts = TouchService.I;
         if (ts != null) ts.up();
+        try { if (logW != null) logW.close(); } catch (java.io.IOException ignored) {}
         try { if (overlay != null) wm.removeView(overlay); } catch (RuntimeException ignored) {}
         if (vd != null) vd.release();
         if (reader != null) reader.close();
