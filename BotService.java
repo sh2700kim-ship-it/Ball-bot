@@ -32,6 +32,7 @@ import android.widget.TextView;
 
 import com.ballbot.core.Bot;
 import com.ballbot.core.Cfg;
+import com.ballbot.core.Geo;
 import com.ballbot.core.GoldBot;
 
 import java.nio.ByteBuffer;
@@ -99,6 +100,7 @@ public class BotService extends Service {
         reader.setOnImageAvailableListener(r -> onFrame(), wh);
         showOverlay();
         alive = true;
+        loadCal();
         return START_NOT_STICKY;
     }
 
@@ -112,6 +114,30 @@ public class BotService extends Service {
                 .build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         else startForeground(1, n);
+    }
+
+    private long calSaveT = 0;
+
+    /** 각도 학습 결과 저장/불러오기 (앱을 다시 켜도 이어서 학습) */
+    private void loadCal() {
+        try {
+            java.io.File f = new java.io.File(getExternalFilesDir(null), "angle_cal.txt");
+            if (!f.exists()) return;
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            String s = r.readLine();
+            r.close();
+            if (s != null) Geo.CAL.load(s);
+        } catch (Exception ignored) {}
+    }
+
+    private void saveCal() {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) return;
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "angle_cal.txt"));
+            w.write(Geo.CAL.save() + "\n" + Geo.CAL.summary() + "\n");
+            w.close();
+        } catch (Exception ignored) {}
     }
 
     /** 공 모드 기록: 폰의 Android/data/com.ballbot/files/botlog_*.csv (PC의 pull_log.bat 로 가져감) */
@@ -210,8 +236,9 @@ public class BotService extends Service {
             fps = frames * 1000.0 / Math.max(1, t - statT);
             frames = 0; statT = t;
             if (goldMode) updateStatus(String.format("%.0ffps 금맥 %s | %s", fps, gold.kind, gold.lastLog));
-            else updateStatus(String.format("%.0ffps 공%d 구멍%d %s%s", fps, bot.nBalls, bot.nHoles,
-                    bot.paddleSeen ? "" : "판? ", bot.kind));
+            else updateStatus(String.format("%.0ffps 공%d 구멍%d %s%s 학습%d", fps, bot.nBalls, bot.nHoles,
+                    bot.paddleSeen ? "" : "판? ", bot.kind, Geo.CAL.added));
+            if (t - calSaveT > 30000) { calSaveT = t; saveCal(); }
         }
     }
 
@@ -285,6 +312,7 @@ public class BotService extends Service {
         TouchService ts = TouchService.I;
         if (ts != null) ts.up();
         try { if (logW != null) logW.close(); } catch (java.io.IOException ignored) {}
+        saveCal();
         try { if (overlay != null) wm.removeView(overlay); } catch (RuntimeException ignored) {}
         if (vd != null) vd.release();
         if (reader != null) reader.close();

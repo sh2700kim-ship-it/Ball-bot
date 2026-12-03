@@ -31,6 +31,9 @@ public final class Bot {
     public int launches = 0;
     // 기록용 (BotService 가 매 프레임 파일에 씀)
     public String dbg = "";
+    // 각도 학습: 판에 맞은 공의 (맞은 시각, x, y, 모델 각도, 트랙 id) — 올라가는 모습을 보고 실제 각도를 잼
+    private final List<double[]> bounces = new ArrayList<>();
+    public int calAdded = 0;
 
     public boolean isIdle() { return idle; }
 
@@ -75,6 +78,7 @@ public final class Bot {
         double ctrlY = h * Cfg.CONTROL_Y;
 
         tracker.update(now, balls);
+        learnAngles(now, paddleY, wallY, h);
         List<Tracker.Pred> preds = tracker.predictions(now, paddleY, wl, wr);
         List<Tracker.Pred> predsB = new ArrayList<>();      // 구조물 안(벽 위) 공은 제외
         for (Tracker.Pred p : preds) {
@@ -145,6 +149,51 @@ public final class Bot {
             if (!touch.isDown()) touch.down(curX, ctrlY);
             touch.moveTo(target, ctrlY);
             if (pad == null) curX = target;
+        }
+    }
+
+    /** 판에 맞고 올라가는 공의 실제 각도를 재서 Geo.CAL 에 더함 */
+    private void learnAngles(double now, double paddleY, double wallY, int h) {
+        // 1) 새로 튄 공 찾기: 내려오다(3점 이상) 판 높이 근처에서 올라가기 시작한 트랙
+        for (java.util.Map.Entry<Integer, ArrayDeque<double[]>> e : tracker.tracks.entrySet()) {
+            ArrayDeque<double[]> hs = e.getValue();
+            if (hs.size() < 5) continue;
+            double[][] q = hs.toArray(new double[0][]);
+            int n = q.length;
+            double[] last = q[n - 1], prev = q[n - 2];
+            if (!(last[2] < prev[2] - 1)) continue;                    // 지금 올라가는 중
+            int lo = n - 2;                                             // 가장 낮은 점(맞은 점)
+            if (q[lo][2] < paddleY - 0.03 * h) continue;               // 판 근처에서 튄 것만
+            boolean down = q[lo - 1][2] > q[lo - 2][2] + 1 && q[lo][2] >= q[lo - 1][2];
+            if (!down) continue;
+            boolean dup = false;
+            for (double[] bb : bounces) if (bb[4] == e.getKey() || now - bb[0] < 0.05 && Math.abs(bb[1] - q[lo][1]) < 10) dup = true;
+            if (dup) continue;
+            // 들어온 기울기(dx/dy): 맞기 전 3점
+            double dyIn = q[lo][2] - q[lo - 3 >= 0 ? lo - 3 : 0][2];
+            if (dyIn < 6) continue;
+            double sIn = (q[lo][1] - q[Math.max(0, lo - 3)][1]) / dyIn;
+            double off = (q[lo][1] - curX) / Math.max(half, 1);
+            if (Math.abs(off) > 1.05) continue;
+            double aRaw = Geo.angleRaw(off, sIn);
+            bounces.add(new double[]{now, q[lo][1], q[lo][2], aRaw, e.getKey()});
+        }
+        // 2) 충분히 올라간 공의 실제 각도 = 맞은 점에서 지금 점까지의 기울기
+        for (int i = bounces.size() - 1; i >= 0; i--) {
+            double[] bb = bounces.get(i);
+            ArrayDeque<double[]> hs = tracker.tracks.get((int) bb[4]);
+            if (now - bb[0] > 1.0 || hs == null) { bounces.remove(i); continue; }
+            double[] last = hs.peekLast();
+            double rise = bb[2] - last[2];
+            if (rise >= 0.06 * h && last[2] > wallY + 0.02 * h) {
+                double aAct = Math.toDegrees(Math.atan((last[1] - bb[1]) / rise));
+                // 벽(화면 가장자리)에 부딪혀 꺾였으면 제외: 같은 방향이어야 함
+                if (Math.signum(aAct) == Math.signum(bb[3]) || Math.abs(bb[3]) < 1) {
+                    Geo.CAL.add(bb[3], aAct);
+                    calAdded++;
+                }
+                bounces.remove(i);
+            } else if (last[2] <= wallY + 0.02 * h) bounces.remove(i);
         }
     }
 
